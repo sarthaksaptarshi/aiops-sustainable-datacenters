@@ -1,0 +1,603 @@
+%% ===========================================================================
+%% AIOps for Sustainable Data Centers -- IEEE SusTech (camera-ready style)
+%% Revised (R1) per peer review: expanded to 8 NAB streams / 16 events, 5-seed
+%% variance, Matrix Profile baseline, budget ablation, significance test.
+%% Compile: pdflatex main ; (optional) bibtex main ; pdflatex main ; pdflatex main
+%% Self-contained thebibliography; equivalent refs.bib provided separately.
+%% Figures fig1..fig4 are vector PDFs in the same directory.
+%% NO copyright footer on page 1; NO hyperlinks/bookmarks (hyperref not loaded).
+%% Export final PDF as PDF/A with embedded fonts before EDAS upload, e.g.:
+%%   gs -dPDFA=1 -dBATCH -dNOPAUSE -sColorConversionStrategy=UseDeviceIndependentColor \
+%%      -sDEVICE=pdfwrite -dPDFACompatibilityPolicy=1 -sOutputFile=main_pdfa.pdf main.pdf
+%% ===========================================================================
+\newcommand{\CLASSINPUTtoptextmargin}{0.75in}
+\newcommand{\CLASSINPUTbottomtextmargin}{1.1in}
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{url}          % plain, non-clickable URLs (no hyperref: no links/bookmarks per SusTech)
+\usepackage{dblfloatfix}  % keep full-width floats near their reference (not pushed past the refs)
+\renewcommand{\topfraction}{0.92}\renewcommand{\dbltopfraction}{0.92}
+\renewcommand{\bottomfraction}{0.85}\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.72}\renewcommand{\dblfloatpagefraction}{0.72}
+\setcounter{topnumber}{3}\setcounter{dbltopnumber}{3}\setcounter{totalnumber}{5}
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+\begin{document}
+
+\title{AIOps for Sustainable Data Centers: Detecting\\ Energy-Waste and Thermal Anomalies in Server\\ Telemetry Before Efficiency Loss or Failure}
+
+\author{%
+\IEEEauthorblockN{Sarthak Saptarshi Bandopadhyay}
+\IEEEauthorblockA{\textit{Independent Researcher}\\
+Dallas, TX, USA\\
+sarthaksb@ieee.org}
+\and
+\IEEEauthorblockN{Akhilesh Rai}
+\IEEEauthorblockA{\textit{Independent Researcher}\\
+Pune, India\\
+akhil\_rai@outlook.com}
+\and
+\IEEEauthorblockN{Pruthviraj Mandala}
+\IEEEauthorblockA{\textit{Independent Researcher}\\
+Dallas, TX, USA\\
+pruthvirajmandala@gmail.com}
+\and
+\IEEEauthorblockN{Dilip Srinivas Krovi}
+\IEEEauthorblockA{\textit{Independent Researcher}\\
+Dallas, TX, USA\\
+krovidilipsrinivas@gmail.com}
+}
+
+\maketitle
+
+\begin{abstract}
+Data centers consume between 1 and 1.5 percent of global electricity, and a
+non-trivial share of that energy is wasted by servers that drift into
+inefficient or pre-failure operating regimes long before an operator or a
+coarse threshold reacts. AIOps anomaly detection has been used extensively for
+reliability (predicting faults), but rarely framed as a lever for
+sustainability. This paper generalizes predictive fault detection from
+reliability to sustainability: the same telemetry anomalies that precede
+failures also mark energy waste, and detecting them early yields quantifiable
+avoided energy and carbon. The core contribution is a detector-agnostic
+accounting layer that converts detection lead-time into avoided kilowatt-hours
+and carbon through an explicit server power model and grid carbon intensity. We
+evaluate five unsupervised detectors on eight open server-telemetry streams
+(sixteen labeled events across thermal, compute, I/O, and latency families) from
+the Numenta Anomaly Benchmark, under a strict point-wise protocol at a fixed
+alarm budget, with five random seeds. A windowed Isolation Forest is the only
+detector that stays robust across every anomaly family, where point, forecast,
+and Matrix-Profile baselines each collapse on at least one; we therefore adopt
+it. A two-view fusion and persistence smoothing are tested as ablations and give
+no statistically significant gain (Wilcoxon p = 0.47), so the simpler detector
+is preferred. Instrumenting the adopted detector, early detection maps to an
+estimated 297 kilowatt-hours and 119 kilograms of CO2-equivalent of avoided
+waste on a 100-server compute fleet (illustrative). A multivariate case study on
+the Server Machine Dataset confirms the framework generalizes to 38-dimensional
+telemetry. The pipeline is open-licensed, deterministic, and runs end-to-end in
+under two minutes on one CPU core.
+\end{abstract}
+
+\begin{IEEEkeywords}
+AIOps, anomaly detection, sustainable computing, data-center energy efficiency,
+thermal anomalies, carbon-aware ICT, predictive maintenance, time-series.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{D}{ata-center} electricity demand is large, concentrated, and
+growing with the expansion of cloud and AI workloads~\cite{masanet2020,shehabi2016}.
+A substantial portion of this energy does no useful work: servers run hot,
+cooling is mis-provisioned, auto-scaling groups mis-configure, and stranded
+capacity idles at high power draw. Many of these inefficiencies are not abrupt
+failures but \emph{slow drifts} that persist for hours or days before they are
+noticed---precisely the regime in which early detection can both prevent an
+outage and curtail wasted energy.
+
+AIOps---applying machine learning to operational telemetry---has matured as a
+tool for \emph{reliability}: forecasting load, autoscaling, and detecting
+anomalies that precede faults~\cite{lavin2015,hundman2018,su2019}. The same
+telemetry (temperature, utilization, power) that signals an impending failure
+also signals energy waste, yet the sustainability consequence of \emph{when} an
+anomaly is caught is rarely quantified. A detector that flags a thermal runaway
+or a mis-scaling event hours earlier does not merely improve availability; it
+avoids hours of excess kWh and the associated carbon.
+
+This paper reframes predictive fault detection as a sustainability instrument.
+Building on established predictive fault-detection practice for distributed
+platforms, we (i) treat energy-waste and thermal anomalies as first-class
+detection targets, and (ii) tie detection \emph{lead-time} directly to avoided
+energy and carbon through an explicit accounting layer.
+
+\noindent\textbf{Contributions.}
+\begin{itemize}
+\item A sustainability accounting layer (Eqs.~\eqref{eq:esaved}--\eqref{eq:carbon})
+that converts any detector's alarm lead-time into avoided kWh and
+kgCO\textsubscript{2}e, weighted by alarm precision and reported with an explicit
+sensitivity range. This is the primary, detector-agnostic contribution.
+\item An honest empirical study on eight open server-telemetry streams
+(sixteen labeled events across four anomaly families), with five random seeds,
+strict point-wise metrics, a Matrix-Profile baseline, and a budget ablation.
+We show that a windowed Isolation Forest is uniquely robust across families,
+and that neither persistence smoothing nor two-view fusion improves it
+significantly---so we adopt the simpler detector.
+\item A fully reproducible, single-CPU, open-licensed pipeline (fixed seeds,
+released code) that regenerates every figure, table, and number.
+\end{itemize}
+
+\section{Related Work}
+\textbf{Time-series anomaly detection.}
+Classical detectors use statistical residuals, distance- or density-based
+outlier scores~\cite{breunig2000,liu2008}, and the Matrix Profile for discord
+discovery~\cite{yeh2016}. Deep sequence models---LSTM
+encoder--decoders~\cite{malhotra2016}, nonparametric dynamic
+thresholding~\cite{hundman2018}, stochastic RNNs~\cite{su2019}, adversarial
+autoencoders~\cite{audibert2020}, and VAE-based seasonal KPI
+models~\cite{xu2018}---improve accuracy on multivariate benchmarks. Surveys and
+evaluations caution that reported gains are sensitive to evaluation protocol,
+and that the widely used \emph{point-adjust} metric can drastically inflate
+scores~\cite{blazquez2021,schmidl2022}. We avoid point-adjust and report strict
+point-wise metrics at a fixed alarm budget, over multiple seeds.
+
+\textbf{AIOps and data-center optimization.}
+Streaming anomaly detection for operations is exemplified by the Numenta
+Anomaly Benchmark and HTM-based detectors~\cite{lavin2015,ahmad2017}, and ML has
+been applied to data-center cooling and efficiency~\cite{gao2014,barroso2018}.
+These works target availability and PUE rather than per-anomaly carbon
+accounting.
+
+\textbf{Sustainable and carbon-aware computing.}
+A growing literature quantifies the energy and carbon footprint of
+computing~\cite{strubell2019,patterson2021,henderson2020} and of data centers at
+scale~\cite{masanet2020,shehabi2016}. Carbon intensity varies by grid and time,
+motivating carbon-aware scheduling~\cite{carbonapi}. Our work is complementary:
+rather than shifting load, we quantify the carbon avoided by detecting and
+remediating waste-inducing anomalies \emph{earlier}.
+
+\textbf{Gap.} To our knowledge, no prior work ties anomaly-detection lead-time on
+operational server telemetry to an explicit, reproducible estimate of avoided
+energy and carbon, evaluated across heterogeneous anomaly families.
+
+\section{System Model and Problem Formulation}
+\textbf{Telemetry.} We observe univariate telemetry streams $x_t$ sampled at a
+fixed cadence $\Delta t$ (here $5$\,min) from a fleet of $N$ homogeneous servers.
+Channels include machine/inlet temperature, CPU utilization $u_t\in[0,1]$,
+network throughput, and request latency.
+
+\textbf{Power model.} Server power follows the standard linear utilization
+model~\cite{barroso2018}:
+\begin{equation}
+P(t) = P_{\text{idle}} + (P_{\text{peak}}-P_{\text{idle}})\,u(t),
+\label{eq:power}
+\end{equation}
+with $P_{\text{idle}}$ and $P_{\text{peak}}$ the idle and peak per-server power
+(in watts). Fleet power is $N\,P(t)$.
+
+\textbf{Windows and scores.} We form sliding windows
+$w_t=[x_{t-W/2},\dots,x_{t+W/2}]$ of length $W$ at stride $S$ and a standardized
+feature map $\phi(w_t)=\mathrm{std}([\,w_t;\,\Delta w_t\,])$ that appends the
+first difference for temporal context. Each detector $g$ assigns a window an
+anomaly score; e.g.\ a reconstruction detector $f_\theta$ (autoencoder) scores
+\begin{equation}
+s^{\text{rec}}_t = \big\lVert \phi(w_t) - f_\theta\!\big(\phi(w_t)\big)\big\rVert_2^2 ,
+\label{eq:recscore}
+\end{equation}
+while an Isolation Forest scores by mean isolation depth and a magnitude view by
+the studentized residual $r_t=|x_t-\hat{\mu}_t|/\hat{\sigma}_t$.
+
+\textbf{Dynamic threshold.} For any score series $s_t$ with running mean $\mu_S$
+and standard deviation $\sigma_S$, an alarm is raised when
+\begin{equation}
+\tau = \mu_S + k\,\sigma_S,\qquad a_t = \mathbf{1}\!\left[s_t > \tau\right],
+\label{eq:thresh}
+\end{equation}
+with $k$ trading sensitivity against false alarms; equivalently $\tau$ is set at
+a fixed quantile of $s_t$ to enforce an operational alarm budget.
+
+\textbf{Lead-time.} For a labeled event $e$ with window $W_e=[a_e,b_e]$ and
+end-of-event reference $t^{\text{ref}}_e=b_e$ (the point of efficiency loss or
+failure), the detection lead-time is
+\begin{equation}
+L_e = t^{\text{ref}}_e - \min\{\,t\in W_e : a_t=1\,\},
+\label{eq:lead}
+\end{equation}
+the time between the first correct alarm and the reference; $L_e\!>\!0$ denotes
+early warning. We report the mean $\bar L$ over detected events.
+
+\textbf{Energy waste and avoided carbon.} Let $P_{\text{exp}}(t)$ be the expected
+power under the normal (deseasonalized) operating profile and
+$P_{\text{exc}}(t)=\big(\lvert P(t)-P_{\text{exp}}(t)\rvert - P_{\text{floor}}\big)^+$
+the anomalous excess power above the background level. With $\bar P_{\text{exc}}$
+the mean excess during an event, the \emph{actionable} energy saved by
+remediating at detection rather than at the reference is
+\begin{equation}
+E_{\text{saved}} = \frac{N\,\bar P_{\text{exc}}\,\bar L\,\rho}{1000}\quad[\text{kWh}],
+\label{eq:esaved}
+\end{equation}
+where $\rho\in[0,1]$ is the detector precision, an \emph{upper-bound}
+actionability weight (Section~\ref{sec:threats} discusses remediation delay).
+The avoided carbon follows from the grid carbon intensity $\mathrm{CI}$
+(gCO\textsubscript{2}e per kWh):
+\begin{equation}
+C_{\text{avoided}} = \frac{E_{\text{saved}}\cdot \mathrm{CI}}{1000}\quad[\text{kgCO\textsubscript{2}e}].
+\label{eq:carbon}
+\end{equation}
+
+\textbf{Problem.} Given streaming telemetry, raise early, precise alarms on
+energy-waste and thermal anomalies so as to maximize $E_{\text{saved}}$ and
+$C_{\text{avoided}}$ (Eqs.~\eqref{eq:esaved}--\eqref{eq:carbon}) subject to an
+operational alarm budget, robustly across anomaly families.
+
+\section{Methodology}
+\textbf{Detectors evaluated.} We compare five unsupervised detectors that all
+share the windowing of~\eqref{eq:recscore} and the dynamic threshold
+of~\eqref{eq:thresh}: (i) a \emph{static} global $z$-score (magnitude view);
+(ii) an \emph{EWMA} forecast residual; (iii) a \emph{Matrix
+Profile}~\cite{yeh2016} discord score (a strong modern univariate baseline);
+(iv) a compact \emph{autoencoder} (MLP $24$--$8$--$24$, $\tanh$, bottleneck $8$,
+early stopping); and (v) a windowed \emph{Isolation Forest}~\cite{liu2008}
+($120$ trees).
+
+\textbf{Adopted detector and ablations.} Section~\ref{sec:results} shows that the
+windowed Isolation Forest is the only detector robust across all four anomaly
+families; we adopt it. We additionally evaluate two enhancements as ablations: a
+persistence-smoothed variant (moving average of the score over $m$ samples) and a
+two-view \emph{fusion} that averages the $z$-standardized magnitude and
+Isolation-Forest scores before smoothing,
+\begin{equation}
+s_t = \mathrm{Smooth}_m\!\Big(\tfrac{1}{2}\big(\hat z^{\text{mag}}_t + \hat z^{\text{ctx}}_t\big)\Big).
+\label{eq:fuse}
+\end{equation}
+Neither significantly improves the Isolation Forest (Table~\ref{tab:ablation}),
+so we keep the simpler detector; \eqref{eq:fuse} is reported only for
+completeness.
+
+\textbf{Sustainability instrumentation.} The accounting layer computes
+$P_{\text{exp}}$ from a robust time-of-day profile (a weekly-chunk
+$\times$ minute-of-day median) that removes the diurnal cycle and slow
+autoscaling ramps, so only genuine anomalies register as waste, and then applies
+Eqs.~\eqref{eq:esaved}--\eqref{eq:carbon}. The layer is detector-agnostic: any
+scorer producing $a_t$ can be instrumented.
+
+\section{Experimental Setup}
+\textbf{Datasets.} We use eight univariate server-telemetry streams from the
+Numenta Anomaly Benchmark (NAB)~\cite{lavin2015,ahmad2017} (Kaggle slug
+\texttt{boltzmannbrain/\allowbreak nab}, repository license AGPL-3.0; publicly
+redistributable), spanning four anomaly families:
+\emph{thermal} (machine and ambient temperature, with planned shutdowns and
+catastrophic failures), \emph{compute} (an auto-scaling-group misconfiguration
+and three EC2/RDS CPU-utilization streams), \emph{I/O} (EC2 network-in), and
+\emph{latency} (EC2 request latency). Together they contain
+$16$ labeled anomaly windows (NAB \texttt{combined\_\allowbreak windows}). Streams
+range from $4{,}032$ to $22{,}695$ points at $5$-min cadence.
+
+\textbf{Carbon intensity.} A constant illustrative grid intensity
+$\mathrm{CI}=400$\,gCO\textsubscript{2}e/kWh is used for headline figures; a
+time-varying public series~\cite{carbonapi} can be substituted via a single
+hook. All energy/carbon numbers are \emph{illustrative} (Section~\ref{sec:threats}).
+
+\textbf{Preprocessing.} Series are reindexed to a strict $5$-min grid, gaps
+$\le\!30$\,min are time-interpolated, and values standardized. Windows use
+$W=36$ ($3$\,h) at stride $S=6$ ($30$\,min).
+
+\textbf{Protocol.} We threshold each detector at a fixed alarm budget and report
+strict point-wise precision/recall/$F_1$ (\emph{no} point-adjustment), per-event
+mean lead-time~\eqref{eq:lead}, the macro-average over the eight streams, and the
+\emph{worst-case} (minimum) $F_1$ across streams as a robustness measure. Every
+stochastic detector is run with five seeds ($\{42,7,13,101,2024\}$); we report
+mean~$\pm$~standard deviation. A budget ablation sweeps $1\%$, $3\%$, and $5\%$.
+Energy/carbon use the four compute streams with $N=100$ servers and idle and
+peak per-server power of $150$ and $350$~watts. The pipeline is deterministic and
+runs end-to-end in about $80$~seconds with roughly $0.5$~GB peak RAM on one CPU
+core; a reproducibility checklist accompanies the released artifact.
+
+\section{Results and Discussion}
+\label{sec:results}
+
+\begin{table*}[t]
+\centering
+\caption{Detector comparison across eight NAB server-telemetry streams
+(sixteen events, four families), strict point-wise metrics at a $3\%$ alarm
+budget, mean\,$\pm$\,std over five seeds. \emph{Worst} is the minimum per-stream
+$F_1$ (robustness). Energy/carbon are \emph{illustrative}, aggregated over the
+four compute streams ($N=100$, $\mathrm{CI}=400$\,gCO\textsubscript{2}e/kWh) and
+weighted by precision. Best per column in \textbf{bold}; Isolation Forest is
+adopted.}
+\label{tab:main}
+\setlength{\tabcolsep}{5.5pt}\small
+\begin{tabular}{l ccc c cc}
+\toprule
+\textbf{Detector} & \textbf{Prec.} & \textbf{Rec.} & \textbf{Macro-$F_1$} &
+\textbf{Worst-$F_1$} & \textbf{Energy (kWh)} & \textbf{Carbon (kgCO\textsubscript{2}e)}\\
+\midrule
+Static $3\sigma$          & 0.409 & 0.122 & $0.186\!\pm\!0.000$ & 0.069 & 82  & 33 \\
+EWMA residual             & 0.251 & 0.079 & $0.120\!\pm\!0.000$ & 0.028 & 58  & 23 \\
+Matrix Profile            & 0.264 & 0.088 & $0.132\!\pm\!0.000$ & 0.031 & 249 & 100 \\
+Autoencoder (MLP)         & 0.631 & 0.202 & $0.305\!\pm\!0.004$ & 0.097 & 206 & 82 \\
+\textbf{Isolation Forest (adopted)} & \textbf{0.669} & \textbf{0.214} & $\mathbf{0.323\!\pm\!0.002}$ & \textbf{0.208} & \textbf{297} & \textbf{119} \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{Detection accuracy and robustness.}
+Table~\ref{tab:main} reports the detector comparison. The windowed Isolation
+Forest attains the best macro $F_1$ ($0.323\pm0.002$), the best precision
+($0.669$), and---most importantly---the best \emph{worst-case} $F_1$ across
+streams ($0.208$). The robustness gap is the decisive evidence: the static
+$3\sigma$ rule is competitive on thermal streams ($F_1\!\approx\!0.42$) but
+collapses on compute mis-scaling ($F_1\!=\!0.07$); EWMA and Matrix Profile are
+weak on most families (worst-case $F_1<0.04$); and the autoencoder, while strong
+on I/O and latency, drops to $0.10$ on a thermal stream. Only the Isolation
+Forest never collapses (per-stream $F_1\in[0.21,0.53]$), making it the sole
+detector that generalizes across thermal, compute, I/O, and latency anomalies.
+Standard deviations across seeds are small ($\le0.004$), so the ranking is
+stable. Recall is below one by construction: at a $3\%$ budget against an
+$\sim\!8$--$10\%$ anomaly prevalence, no detector can flag every anomalous point;
+the budget favors precision, as operations requires.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig1_telemetry_anomalies}
+\caption{Thermal telemetry (machine temperature) with ground-truth anomaly
+windows (shaded) and alarms from the adopted Isolation Forest (points), which
+concentrate on the steep pre-failure excursions.}
+\label{fig:telemetry}
+\end{figure*}
+
+Fig.~\ref{fig:telemetry} overlays the adopted detector's alarms on a thermal
+stream; Fig.~\ref{fig:pr} shows precision--recall curves, where the Isolation
+Forest dominates the point and Matrix-Profile baselines across the operating
+range.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig2_pr_curve}
+\caption{Precision--recall on a thermal stream. The adopted Isolation Forest
+matches or exceeds the baselines across the operating range.}
+\label{fig:pr}
+\end{figure}
+
+\textbf{Do fusion or smoothing help? (ablation).}
+Table~\ref{tab:ablation} compares the Isolation Forest with its
+persistence-smoothed and two-view-fused variants across three alarm budgets.
+The differences are within seed noise at every budget (e.g.\ $0.323$ vs.\
+$0.325$ at $3\%$), and a one-sided Wilcoxon signed-rank test across the eight
+streams finds no significant advantage of fusion over the plain Isolation Forest
+($p=0.47$). We therefore reject the added complexity and adopt the Isolation
+Forest; this directly addresses the concern that a marginal mean improvement
+could be an artifact of a single favorable split.
+
+\begin{table}[t]
+\centering
+\caption{Ablation: macro-$F_1$ (mean over five seeds) at three alarm budgets.
+Persistence smoothing and two-view fusion do not significantly improve the
+Isolation Forest (Wilcoxon $p=0.47$).}
+\label{tab:ablation}
+\setlength{\tabcolsep}{8pt}\small
+\begin{tabular}{l ccc}
+\toprule
+\textbf{Variant} & \textbf{$F_1$@1\%} & \textbf{$F_1$@3\%} & \textbf{$F_1$@5\%}\\
+\midrule
+Isolation Forest        & 0.167 & 0.323 & 0.404 \\
+\;+ persistence         & 0.168 & 0.322 & 0.410 \\
+\;+ two-view fusion     & 0.166 & 0.325 & 0.415 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Lead-time and the sustainability trade-off.}
+Fig.~\ref{fig:lead} plots mean lead-time and $F_1$ against the threshold $k$ for
+the adopted detector. Lower thresholds yield longer lead-time (earlier warning)
+at the cost of precision; $F_1$ peaks at intermediate $k$. This is the central
+sustainability lever: operators can trade a modest precision loss for hours of
+additional lead-time, and \eqref{eq:esaved} converts those hours into kWh.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig3_leadtime_threshold}
+\caption{Mean lead-time (solid) and $F_1$ (dotted) versus the dynamic-threshold
+multiplier $k$ for the adopted detector on a thermal and a compute stream.
+Earlier warning trades off against precision/$F_1$.}
+\label{fig:lead}
+\end{figure}
+
+\textbf{Energy and carbon.}
+Fig.~\ref{fig:energy} shows deseasonalized daily energy waste around the compute
+mis-scaling event: a flat $\sim\!10$\,kWh/day background rises to
+$40$--$107$\,kWh/day during the event, and the detector's first alarm fires early
+in the ramp. Aggregated over the four compute streams, with mean excess power
+during events, the adopted detector's lead-time maps via
+Eqs.~\eqref{eq:esaved}--\eqref{eq:carbon} to an estimated $E_{\text{saved}}\approx
+297$\,kWh and $C_{\text{avoided}}\approx119$\,kgCO\textsubscript{2}e for a
+$100$-server fleet at $\mathrm{CI}=400$\,gCO\textsubscript{2}e/kWh (against a
+total observed event excess of $532$\,kWh). These figures scale \emph{linearly}
+with fleet size $N$, carbon intensity $\mathrm{CI}$, and the power span
+$(P_{\text{peak}}-P_{\text{idle}})$: halving the assumed power span or using a
+$200$\,gCO\textsubscript{2}e/kWh grid halves the estimate, and a $1000$-server
+fleet multiplies it tenfold. The relative comparison and the
+lead-time$\rightarrow$savings mechanism---not the absolute magnitude---are the
+claims.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig4_energy_waste}
+\caption{Deseasonalized daily energy waste around the auto-scaling-group
+mis-configuration event. Background waste ($\sim\!10$\,kWh/day) rises to
+$40$--$107$\,kWh/day during the event; the adopted detector's first alarm
+(dashed line) fires early in the ramp, before the waste peaks.}
+\label{fig:energy}
+\end{figure}
+
+\textbf{Multivariate external validity (SMD).}
+To test whether the framework extends beyond univariate streams, we apply it to
+the Server Machine Dataset (SMD)~\cite{su2019} (MIT-licensed; $38$-dimensional
+server telemetry), training each detector on the normal train split and scoring
+the labeled test split of four entities (mean test anomaly prevalence $8.7\%$).
+Table~\ref{tab:smd} reports strict point-wise best-$F_1$ (no point-adjust). The
+adopted Isolation Forest extends directly to the $38$-dimensional setting and is
+the \emph{most stable} across entities---the best worst-entity $F_1$ ($0.124$)
+and the lowest variance---while reconstruction- and distance-based detectors
+(autoencoder, PCA, Mahalanobis) achieve higher \emph{mean} best-$F_1$, consistent
+with their suitability for high-dimensional reconstruction. This confirms that the
+detector-agnostic framework generalizes to multivariate telemetry; the
+appropriate detector may be chosen per deployment, while the accounting layer
+(Eqs.~\eqref{eq:esaved}--\eqref{eq:carbon}) is unchanged. As elsewhere, these
+strict no-point-adjust values are far below the point-adjusted SMD numbers
+reported in the literature and are not directly comparable.
+
+\begin{table}[t]
+\centering
+\caption{Multivariate external validity on SMD ($38$-dim, four entities, three
+seeds; strict point-wise metrics, no point-adjustment, train-on-normal).
+\emph{Best-$F_1$} is the maximum over thresholds; \emph{Worst} is the minimum
+per-entity best-$F_1$ (robustness). Best per column in \textbf{bold}.}
+\label{tab:smd}
+\setlength{\tabcolsep}{8pt}\small
+\begin{tabular}{l ccc}
+\toprule
+\textbf{Detector} & \textbf{Best-$F_1$} & \textbf{Worst} & \textbf{$F_1$@5\%}\\
+\midrule
+PCA                       & 0.394 & 0.089 & 0.276 \\
+Mahalanobis               & \textbf{0.444} & 0.090 & 0.297 \\
+Autoencoder (MLP)         & 0.428 & 0.089 & \textbf{0.314} \\
+Isolation Forest (adopted)& 0.323 & \textbf{0.124} & 0.241 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Discussion.} The experiments support the paper's thesis---that early,
+precise anomaly detection is a quantifiable sustainability lever---rather than a
+claim of a novel state-of-the-art detector. A simple, CPU-only Isolation Forest
+is robust across heterogeneous anomaly families, and its lead-time translates
+into a concrete, reproducible energy and carbon payoff. The reusable
+contribution is the accounting layer: any existing AIOps detector can be
+instrumented with Eqs.~\eqref{eq:esaved}--\eqref{eq:carbon} to report avoided
+energy and carbon alongside conventional reliability metrics.
+
+\section{Threats to Validity}
+\label{sec:threats}
+\textbf{Construct.} Energy and carbon figures are illustrative: they depend on
+the linear power model, the fleet size $N$, and the carbon intensity. We report
+the explicit linear sensitivity above; absolute kWh/kgCO\textsubscript{2}e should
+be read as scaled estimates, not measurements. Real power meters and a
+time-varying grid signal~\cite{carbonapi} would sharpen them.
+\textbf{Internal.} The detector precision $\rho$, used as the actionability
+weight in~\eqref{eq:esaved}, is an \emph{upper bound}: it assumes an alarm is acted on immediately
+and recovers all excess power. A realistic operations model would discount for
+remediation delay, operator fatigue, and partial recovery, i.e.\
+$E_{\text{saved}}$ should be multiplied by an additional efficiency factor
+$\eta\le1$; our numbers therefore represent an optimistic ceiling.
+\textbf{Conclusion/metric.} We avoid the point-adjust metric, which inflates
+scores~\cite{schmidl2022}; our strict, fixed-budget, multi-seed numbers are
+correspondingly lower than point-adjusted literature values and are not directly
+comparable to them.
+\textbf{External.} The core evaluation uses univariate NAB streams; we add a
+multivariate check on SMD (Table~\ref{tab:smd}), but larger multivariate
+production telemetry (e.g.\ SWaT) and additional anomaly types remain to be
+validated, as does behavior under concept drift. The multivariate result also
+shows that the best detector can be dataset-dependent, which is why we present
+the accounting layer---not a specific detector---as the contribution.
+
+\section{Conclusion and Future Work}
+We reframed AIOps anomaly detection as a sustainability instrument, detecting
+energy-waste and thermal anomalies in server telemetry and tying detection
+lead-time to avoided energy and carbon. Across eight open telemetry streams and
+sixteen events, a windowed Isolation Forest is the uniquely robust detector, and
+a detector-agnostic accounting layer converts its lead-time into an estimated
+$297$\,kWh and $119$\,kgCO\textsubscript{2}e of avoided waste on a compute fleet.
+A multivariate case study on SMD confirms the framework generalizes to
+$38$-dimensional telemetry, where the best detector becomes dataset-dependent but
+the accounting layer is unchanged. Future work includes larger multivariate and
+cross-fleet validation, integration of measured power and time-varying carbon
+intensity, a calibrated remediation model
+for $\eta$, closed-loop remediation (coupling detection to autoscaling and
+cooling control), and online learning under concept drift.
+
+%% ---------------------------------------------------------------------------
+%% Self-contained bibliography. Equivalent refs.bib provided separately.
+%% ---------------------------------------------------------------------------
+\begin{thebibliography}{00}
+\bibitem{masanet2020} E. Masanet, A. Shehabi, N. Lei, S. Smith, and J. Koomey,
+``Recalibrating global data center energy-use estimates,'' \emph{Science},
+vol.~367, no.~6481, pp.~984--986, 2020.
+
+\bibitem{shehabi2016} A. Shehabi \emph{et al.}, ``United States data center
+energy usage report,'' Lawrence Berkeley National Laboratory, LBNL-1005775, 2016.
+
+\bibitem{barroso2018} L. A. Barroso, U. H\"olzle, and P. Ranganathan,
+\emph{The Datacenter as a Computer: Designing Warehouse-Scale Machines},
+3rd~ed. Morgan \& Claypool, 2018.
+
+\bibitem{lavin2015} A. Lavin and S. Ahmad, ``Evaluating real-time anomaly
+detection algorithms---the Numenta anomaly benchmark,'' in \emph{Proc. IEEE
+Int. Conf. Machine Learning and Applications (ICMLA)}, 2015, pp.~38--44.
+
+\bibitem{ahmad2017} S. Ahmad, A. Lavin, S. Purdy, and Z. Agha, ``Unsupervised
+real-time anomaly detection for streaming data,'' \emph{Neurocomputing},
+vol.~262, pp.~134--147, 2017.
+
+\bibitem{yeh2016} C.-C. M. Yeh \emph{et al.}, ``Matrix profile I: all pairs
+similarity joins for time series,'' in \emph{Proc. IEEE Int. Conf. Data Mining
+(ICDM)}, 2016, pp.~1317--1322.
+
+\bibitem{malhotra2016} P. Malhotra \emph{et al.}, ``LSTM-based encoder--decoder
+for multi-sensor anomaly detection,'' in \emph{ICML Anomaly Detection
+Workshop}, 2016.
+
+\bibitem{hundman2018} K. Hundman \emph{et al.}, ``Detecting spacecraft anomalies
+using LSTMs and nonparametric dynamic thresholding,'' in \emph{Proc. ACM
+SIGKDD}, 2018, pp.~387--395.
+
+\bibitem{su2019} Y. Su \emph{et al.}, ``Robust anomaly detection for
+multivariate time series through stochastic recurrent neural network,'' in
+\emph{Proc. ACM SIGKDD}, 2019, pp.~2828--2837.
+
+\bibitem{audibert2020} J. Audibert \emph{et al.}, ``USAD: Unsupervised anomaly
+detection on multivariate time series,'' in \emph{Proc. ACM SIGKDD}, 2020,
+pp.~3395--3404.
+
+\bibitem{xu2018} H. Xu \emph{et al.}, ``Unsupervised anomaly detection via
+variational auto-encoder for seasonal KPIs in web applications,'' in
+\emph{Proc. World Wide Web Conf. (WWW)}, 2018, pp.~187--196.
+
+\bibitem{liu2008} F. T. Liu, K. M. Ting, and Z.-H. Zhou, ``Isolation forest,''
+in \emph{Proc. IEEE Int. Conf. Data Mining (ICDM)}, 2008, pp.~413--422.
+
+\bibitem{breunig2000} M. M. Breunig, H.-P. Kriegel, R. T. Ng, and J. Sander,
+``LOF: Identifying density-based local outliers,'' in \emph{Proc. ACM SIGMOD},
+2000, pp.~93--104.
+
+\bibitem{blazquez2021} A. Bl\'azquez-Garc\'ia, A. Conde, U. Mori, and J. A.
+Lozano, ``A review on outlier/anomaly detection in time series data,''
+\emph{ACM Computing Surveys}, vol.~54, no.~3, pp.~1--33, 2021.
+
+\bibitem{schmidl2022} S. Schmidl, P. Wenig, and T. Papenbrock, ``Anomaly
+detection in time series: a comprehensive evaluation,'' \emph{Proc. VLDB
+Endowment}, vol.~15, no.~9, pp.~1779--1797, 2022.
+
+\bibitem{strubell2019} E. Strubell, A. Ganesh, and A. McCallum, ``Energy and
+policy considerations for deep learning in NLP,'' in \emph{Proc. ACL}, 2019,
+pp.~3645--3650.
+
+\bibitem{patterson2021} D. Patterson \emph{et al.}, ``Carbon emissions and large
+neural network training,'' arXiv:2104.10350, 2021.
+
+\bibitem{henderson2020} P. Henderson \emph{et al.}, ``Towards the systematic
+reporting of the energy and carbon footprints of machine learning,''
+\emph{J. Machine Learning Research}, vol.~21, no.~248, pp.~1--43, 2020.
+
+\bibitem{gao2014} J. Gao, ``Machine learning applications for data center
+optimization,'' Google, Tech. Rep., 2014.
+
+\bibitem{carbonapi} National Grid ESO, ``Carbon intensity API,''
+\url{https://carbonintensity.org.uk}, 2018, licensed CC-BY 4.0.
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite the paper and this repository."
+title: "AIOps for Sustainable Data Centers — detection + energy/carbon accounting pipeline"
+authors:
+  - family-names: Bandopadhyay
+    given-names: Sarthak Saptarshi
+  - family-names: Rai
+    given-names: Akhilesh
+  - family-names: Mandala
+    given-names: Pruthviraj
+  - family-names: Krovi
+    given-names: Dilip Srinivas
+license: MIT
+repository-code: "https://github.com/<your-username>/aiops-sustainable-datacenters"
+keywords:
+  - AIOps
+  - anomaly detection
+  - sustainable computing
+  - data-center energy efficiency
+  - carbon-aware computing
+preferred-citation:
+  type: conference-paper
+  title: "AIOps for Sustainable Data Centers: Detecting Energy-Waste and Thermal Anomalies in Server Telemetry Before Efficiency Loss or Failure"
+  authors:
+    - family-names: Bandopadhyay
+      given-names: Sarthak Saptarshi
+    - family-names: Rai
+      given-names: Akhilesh
+    - family-names: Mandala
+      given-names: Pruthviraj
+    - family-names: Krovi
+      given-names: Dilip Srinivas
+  conference:
+    name: "IEEE SusTech"
+  year: 2026

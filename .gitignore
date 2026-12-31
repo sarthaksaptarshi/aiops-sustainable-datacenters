@@ -1,0 +1,21 @@
+# data (fetched by download_data.sh; not redistributed)
+data/
+# outputs
+out/
+out2/
+figs/
+figs2/
+*.parquet
+# latex build artifacts
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.bbl
+paper/*.blg
+paper/main.pdf
+# python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
