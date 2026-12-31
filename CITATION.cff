@@ -6,12 +6,13 @@ authors:
     given-names: Sarthak Saptarshi
   - family-names: Rai
     given-names: Akhilesh
-  - family-names: Mandala
-    given-names: Pruthviraj
+  - family-names: Vadrevu
+    given-names: Siddardha
   - family-names: Krovi
     given-names: Dilip Srinivas
 license: MIT
-repository-code: "https://github.com/<your-username>/aiops-sustainable-datacenters"
+repository-code: "https://github.com/sarthaksaptarshi/aiops-sustainable-datacenters"
+doi: "10.5281/zenodo.25844183"
 keywords:
   - AIOps
   - anomaly detection
@@ -26,8 +27,8 @@ preferred-citation:
       given-names: Sarthak Saptarshi
     - family-names: Rai
       given-names: Akhilesh
-    - family-names: Mandala
-      given-names: Pruthviraj
+    - family-names: Vadrevu
+      given-names: Siddardha
     - family-names: Krovi
       given-names: Dilip Srinivas
   conference:
